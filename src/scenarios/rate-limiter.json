@@ -1,0 +1,160 @@
+{
+  "id": "rate-limiter",
+  "title": "Design a Rate Limiter",
+  "description": "Design a distributed rate limiter for an API that handles 1M requests/second. Support per-user and per-IP limits.",
+  "difficulty": "easy",
+  "estimatedMinutes": 3,
+  "concepts": ["rate-limiting", "distributed-systems", "caching", "idempotency", "database-design"],
+  "steps": [
+    {
+      "id": "step-1",
+      "prompt": "Which rate limiting algorithm do you choose?",
+      "choices": [
+        {
+          "id": "c1a",
+          "label": "Token Bucket",
+          "explanation": "Correct. Tokens accumulate over time (up to bucket capacity). Allows bursts up to bucket size, then enforces average rate. Most widely used algorithm (AWS, Stripe use it).",
+          "score": 9,
+          "tags": ["rate-limiting"],
+          "nextStepId": "step-2"
+        },
+        {
+          "id": "c1b",
+          "label": "Fixed Window Counter",
+          "explanation": "Simple but has a boundary problem — at the window edge, you can get 2x the rate (e.g., 100 requests at 0:59 + 100 at 1:00 = 200 requests in 2 seconds).",
+          "score": 4,
+          "tags": ["rate-limiting"],
+          "nextStepId": "step-2"
+        },
+        {
+          "id": "c1c",
+          "label": "Sliding Window Log",
+          "explanation": "Accurate but expensive — stores a timestamp for every request in Redis sorted set. At 1M req/s, that's 1M log entries per window per key. Memory heavy.",
+          "score": 5,
+          "tags": ["rate-limiting"],
+          "nextStepId": "step-2"
+        }
+      ]
+    },
+    {
+      "id": "step-2",
+      "prompt": "Where does the rate limiter sit in the architecture?",
+      "choices": [
+        {
+          "id": "c2a",
+          "label": "At the application layer (inside each service)",
+          "explanation": "Each service implements its own limiting. Leads to inconsistency across services, duplicated logic, and no global view. Hard to enforce org-wide policies.",
+          "score": 3,
+          "tags": ["distributed-systems"],
+          "nextStepId": "step-3"
+        },
+        {
+          "id": "c2b",
+          "label": "At the API gateway layer",
+          "explanation": "Correct. All traffic flows through the gateway — single point to enforce limits. Gateway can reject early (before request reaches backend), saving compute. Centralized policy management.",
+          "score": 9,
+          "tags": ["distributed-systems"],
+          "nextStepId": "step-3"
+        },
+        {
+          "id": "c2c",
+          "label": "At the load balancer layer",
+          "explanation": "Load balancers operate at L4/L7 and typically can't do complex per-user rate limiting. They can do IP-based connection limiting, but not token bucket per API key.",
+          "score": 4,
+          "tags": ["distributed-systems"],
+          "nextStepId": "step-3"
+        }
+      ]
+    },
+    {
+      "id": "step-3",
+      "prompt": "How do you store rate limit counters in a distributed setup?",
+      "choices": [
+        {
+          "id": "c3a",
+          "label": "In-memory in each gateway instance",
+          "explanation": "Each instance has its own counter — a user can exceed the limit by sending requests to different instances. No distributed consistency.",
+          "score": 2,
+          "tags": ["caching"],
+          "nextStepId": "step-4"
+        },
+        {
+          "id": "c3b",
+          "label": "Redis cluster with atomic INCR + EXPIRE",
+          "explanation": "Correct. Redis INCR is atomic, EXPIRE sets TTL on the key. All gateway instances share the same counters. Lua scripts ensure atomic check-and-decrement. Latency: ~1ms per check.",
+          "score": 9,
+          "tags": ["caching", "distributed-systems"],
+          "nextStepId": "step-4"
+        },
+        {
+          "id": "c3c",
+          "label": "SQL database with row-level locking",
+          "explanation": "Way too slow for 1M req/s. Database round-trips are 5-20ms. Row locks under high contention will cause timeouts. Not built for this access pattern.",
+          "score": 1,
+          "tags": ["database-design"],
+          "nextStepId": "step-4"
+        }
+      ]
+    },
+    {
+      "id": "step-4",
+      "prompt": "What happens when a request exceeds the rate limit?",
+      "choices": [
+        {
+          "id": "c4a",
+          "label": "Return 429 Too Many Requests + Retry-After header",
+          "explanation": "Correct. 429 is the standard HTTP status. Retry-After tells the client when to try again. Include X-RateLimit headers (Limit, Remaining, Reset) for transparency.",
+          "score": 9,
+          "tags": ["rate-limiting"],
+          "nextStepId": "step-5"
+        },
+        {
+          "id": "c4b",
+          "label": "Queue the request and process later",
+          "explanation": "Adds complexity and unpredictability. The client expects a synchronous response. Queuing is for async workflows, not rate limiting.",
+          "score": 3,
+          "tags": ["rate-limiting"],
+          "nextStepId": "step-5"
+        },
+        {
+          "id": "c4c",
+          "label": "Silently drop the request (no response)",
+          "explanation": "Client has no idea what happened — will retry aggressively, making the problem worse. Always inform the client why the request was rejected.",
+          "score": 1,
+          "tags": ["rate-limiting"],
+          "nextStepId": "step-5"
+        }
+      ]
+    },
+    {
+      "id": "step-5",
+      "prompt": "How do you handle rate limit state when a Redis node fails?",
+      "choices": [
+        {
+          "id": "c5a",
+          "label": "Fail open — allow all requests through",
+          "explanation": "Preserves availability at the cost of temporarily no rate limiting. Acceptable if business prefers over-limiting over outage. Many production systems do this with monitoring.",
+          "score": 6,
+          "tags": ["high-availability"],
+          "nextStepId": null
+        },
+        {
+          "id": "c5b",
+          "label": "Redis Sentinel for automatic failover + local cache fallback",
+          "explanation": "Best of both. Sentinel provides automatic failover to a replica. Local cache (LRU) on each gateway acts as fallback — slightly less accurate but never fully down.",
+          "score": 9,
+          "tags": ["high-availability", "caching"],
+          "nextStepId": null
+        },
+        {
+          "id": "c5c",
+          "label": "Fail closed — reject all requests",
+          "explanation": "Too aggressive. Rate limiter failure should not cause a total outage. This turns a partial issue into a complete one.",
+          "score": 2,
+          "tags": ["high-availability"],
+          "nextStepId": null
+        }
+      ]
+    }
+  ]
+}

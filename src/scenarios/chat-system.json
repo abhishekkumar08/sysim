@@ -1,0 +1,160 @@
+{
+  "id": "chat-system",
+  "title": "Design a Real-Time Chat System",
+  "description": "Design a chat system like WhatsApp supporting 1:1 and group chats. 50M DAU, 1M concurrent connections per server.",
+  "difficulty": "medium",
+  "estimatedMinutes": 5,
+  "concepts": ["websockets", "message-queue", "database-design", "caching", "idempotency"],
+  "steps": [
+    {
+      "id": "step-1",
+      "prompt": "How do clients communicate with the chat server in real-time?",
+      "choices": [
+        {
+          "id": "c1a",
+          "label": "HTTP Long Polling",
+          "explanation": "Works but inefficient. Server holds connection open until message arrives, then client reconnects. High overhead from repeated HTTP handshakes. Not ideal for mobile (battery drain).",
+          "score": 4,
+          "tags": ["websockets"],
+          "nextStepId": "step-2"
+        },
+        {
+          "id": "c1b",
+          "label": "WebSocket (full-duplex)",
+          "explanation": "Correct. WebSocket provides persistent, full-duplex communication. One handshake, then both sides can push messages freely. Low latency, low overhead, battery-friendly for mobile.",
+          "score": 9,
+          "tags": ["websockets"],
+          "nextStepId": "step-2"
+        },
+        {
+          "id": "c1c",
+          "label": "Server-Sent Events (SSE)",
+          "explanation": "One-way only (server → client). Can't send messages from client efficiently. Would need a separate HTTP endpoint for sending. Not suitable for chat where both directions are equal.",
+          "score": 3,
+          "tags": ["websockets"],
+          "nextStepId": "step-2"
+        }
+      ]
+    },
+    {
+      "id": "step-2",
+      "prompt": "How are messages routed from sender to receiver?",
+      "choices": [
+        {
+          "id": "c2a",
+          "label": "Direct server-to-server lookup per message",
+          "explanation": "Sender's server looks up which server the receiver is connected to, then sends directly. Tight coupling between servers. If receiver reconnects to a different server mid-route, message is lost.",
+          "score": 4,
+          "tags": ["message-queue"],
+          "nextStepId": "step-3"
+        },
+        {
+          "id": "c2b",
+          "label": "Message queue (Kafka/RabbitMQ) + presence service",
+          "explanation": "Correct. Sender publishes to a queue. Receiver's server subscribes to their channel. Presence service tracks who's online and which server they're on. Decoupled, reliable, supports offline delivery.",
+          "score": 9,
+          "tags": ["message-queue"],
+          "nextStepId": "step-3"
+        },
+        {
+          "id": "c2c",
+          "label": "Broadcast to all servers, each checks locally",
+          "explanation": "Every message goes to every server — massive waste of bandwidth and CPU. At 50M DAU, this would be catastrophic. Only works for tiny deployments.",
+          "score": 1,
+          "tags": ["message-queue"],
+          "nextStepId": "step-3"
+        }
+      ]
+    },
+    {
+      "id": "step-3",
+      "prompt": "How do you store and retrieve chat messages?",
+      "choices": [
+        {
+          "id": "c3a",
+          "label": "Single database table with (sender, receiver, timestamp)",
+          "explanation": "Works for 1:1 chat but group chats need a separate design. To fetch messages for a group, you'd scan for all sender-receiver pairs. Doesn't scale for groups with 200+ members.",
+          "score": 3,
+          "tags": ["database-design"],
+          "nextStepId": "step-4"
+        },
+        {
+          "id": "c3b",
+          "label": "Chat-as-a-folder: one table per conversation, sharded by conversation_id",
+          "explanation": "Correct. Each conversation (1:1 or group) has its own logical partition. Sharding by conversation_id means all messages for a chat are co-located. Fast range scans for message history. Cassandra or DynamoDB with partition key = conversation_id.",
+          "score": 8,
+          "tags": ["database-design", "caching"],
+          "nextStepId": "step-4"
+        },
+        {
+          "id": "c3c",
+          "label": "Append-only log with message_id as primary key",
+          "explanation": "Efficient for writes, but reading conversation history requires secondary indexes. No co-location of messages in the same chat. Range scans are expensive.",
+          "score": 5,
+          "tags": ["database-design"],
+          "nextStepId": "step-4"
+        }
+      ]
+    },
+    {
+      "id": "step-4",
+      "prompt": "How do you handle message delivery guarantees?",
+      "choices": [
+        {
+          "id": "c4a",
+          "label": "At-most-once: fire and forget",
+          "explanation": "Messages can be lost — user sees gaps in conversation. Unacceptable for a chat app. Only suitable for ephemeral data like live cursor positions.",
+          "score": 2,
+          "tags": ["idempotency"],
+          "nextStepId": "step-5"
+        },
+        {
+          "id": "c4b",
+          "label": "At-least-once with idempotent message IDs + client dedup",
+          "explanation": "Correct. Server retries until acknowledged, which may cause duplicates. Client uses message_id (UUID) to deduplicate. Exactly-once delivery is a myth in distributed systems — at-least-once + idempotence is the practical solution.",
+          "score": 9,
+          "tags": ["idempotency", "message-queue"],
+          "nextStepId": "step-5"
+        },
+        {
+          "id": "c4c",
+          "label": "Exactly-once with distributed transactions",
+          "explanation": "Two-phase commit across message queue and database is extremely expensive and fragile. Latency skyrockets. Exactly-once delivery is theoretically impossible in async distributed systems (FLP result).",
+          "score": 2,
+          "tags": ["idempotency", "distributed-systems"],
+          "nextStepId": "step-5"
+        }
+      ]
+    },
+    {
+      "id": "step-5",
+      "prompt": "How do you handle offline users and message synchronization when they come back online?",
+      "choices": [
+        {
+          "id": "c5a",
+          "label": "Push notifications only, fetch full history on app open",
+          "explanation": "Push notifications are fire-and-forest — not guaranteed. Fetching full history on every app open is expensive. Need a smarter sync mechanism that only fetches new messages.",
+          "score": 4,
+          "tags": ["caching"],
+          "nextStepId": null
+        },
+        {
+          "id": "c5b",
+          "label": "Last-read pointer + server-side cursor for incremental sync",
+          "explanation": "Correct. Client stores a last_read_message_id. On reconnect, requests all messages after that cursor. Server returns messages + total count for unread badge. Push notifications as a best-effort complement, not the primary mechanism.",
+          "score": 9,
+          "tags": ["caching", "database-design"],
+          "nextStepId": null
+        },
+        {
+          "id": "c5c",
+          "label": "Client-side cache with periodic full sync",
+          "explanation": "Full sync is wasteful for users with thousands of messages. Periodic polling adds unnecessary load. Cursor-based sync is far more efficient.",
+          "score": 3,
+          "tags": ["caching"],
+          "nextStepId": null
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,160 @@
+{
+  "id": "url-shortener",
+  "title": "Design a URL Shortener",
+  "description": "Design a service like bit.ly that takes long URLs and returns short, unique aliases. 100M new URLs/day, 10B redirects/day.",
+  "difficulty": "easy",
+  "estimatedMinutes": 4,
+  "concepts": ["id-generation", "hashing", "caching", "database-design", "redirect-logic"],
+  "steps": [
+    {
+      "id": "step-1",
+      "prompt": "How should we generate the short URL key (the part after the domain)?",
+      "choices": [
+        {
+          "id": "c1a",
+          "label": "MD5 hash of long URL, take first 7 chars",
+          "explanation": "Hash collisions at scale — two URLs can produce the same key. MD5 is deterministic (same URL = same key), preventing custom aliases. Works only for low-volume cases.",
+          "score": 3,
+          "tags": ["hashing"],
+          "nextStepId": "step-2"
+        },
+        {
+          "id": "c1b",
+          "label": "Auto-increment counter + Base62 encoding",
+          "explanation": "Correct. Counter guarantees uniqueness. Base62 (0-9, a-z, A-Z) gives 62^7 = 3.5 trillion keys in 7 chars. Predictable though — someone can enumerate all keys.",
+          "score": 8,
+          "tags": ["id-generation"],
+          "nextStepId": "step-2"
+        },
+        {
+          "id": "c1c",
+          "label": "Random 7-char alphanumeric string",
+          "explanation": "Works but no uniqueness guarantee without DB check first. At high throughput, collision handling adds latency. Better as a fallback for custom aliases.",
+          "score": 5,
+          "tags": ["id-generation"],
+          "nextStepId": "step-2"
+        }
+      ]
+    },
+    {
+      "id": "step-2",
+      "prompt": "What database would you use to store URL mappings?",
+      "choices": [
+        {
+          "id": "c2a",
+          "label": "MySQL with index on short_key",
+          "explanation": "Works at small-medium scale. B-tree index gives O(log n) lookups. But ACID overhead is unnecessary for a simple key-value access pattern.",
+          "score": 5,
+          "tags": ["database-design"],
+          "nextStepId": "step-3"
+        },
+        {
+          "id": "c2b",
+          "label": "DynamoDB / Cassandra (NoSQL)",
+          "explanation": "Good fit. URL shortener is a simple KV pattern. NoSQL gives horizontal scaling, high write throughput, and low-latency primary key reads.",
+          "score": 8,
+          "tags": ["database-design"],
+          "nextStepId": "step-3"
+        },
+        {
+          "id": "c2c",
+          "label": "Redis as primary store",
+          "explanation": "Blazing fast, but in-memory. Storing billions of URLs in Redis is expensive. Better as a cache layer in front of a persistent store.",
+          "score": 4,
+          "tags": ["caching", "database-design"],
+          "nextStepId": "step-3"
+        }
+      ]
+    },
+    {
+      "id": "step-3",
+      "prompt": "How do you handle the redirect when someone visits the short URL?",
+      "choices": [
+        {
+          "id": "c3a",
+          "label": "301 Permanent Redirect",
+          "explanation": "301 lets browsers cache the redirect — good for server load, but you lose analytics since you never see the hit again. Most URL shorteners avoid 301 for this reason.",
+          "score": 4,
+          "tags": ["redirect-logic"],
+          "nextStepId": "step-4"
+        },
+        {
+          "id": "c3b",
+          "label": "302 Temporary Redirect + Redis cache-aside",
+          "explanation": "Correct. 302 ensures every hit reaches your server (for analytics), but Redis caching means most reads never hit DB. Cache-aside: check Redis, on miss read DB and populate Redis with TTL.",
+          "score": 9,
+          "tags": ["redirect-logic", "caching"],
+          "nextStepId": "step-4"
+        },
+        {
+          "id": "c3c",
+          "label": "Application-level redirect + analytics middleware",
+          "explanation": "Adds latency on every request. A 302 redirect already lets you intercept for analytics. Don't add unnecessary layers.",
+          "score": 3,
+          "tags": ["redirect-logic"],
+          "nextStepId": "step-4"
+        }
+      ]
+    },
+    {
+      "id": "step-4",
+      "prompt": "You need 10 billion short URLs. Each long URL averages 2KB. How much storage for 10 years?",
+      "choices": [
+        {
+          "id": "c4a",
+          "label": "~6 TB (just the URLs)",
+          "explanation": "10B * 2KB = 20TB raw data. ~6TB is way too low even without metadata. Common estimation trap.",
+          "score": 2,
+          "tags": ["back-of-envelope"],
+          "nextStepId": "step-5"
+        },
+        {
+          "id": "c4b",
+          "label": "~30 TB (URLs + metadata + 10yr growth)",
+          "explanation": "Correct. 10B * 2KB = 20TB. Metadata (created_at, user_id, expiry) adds ~30%. 10yr cumulative storage ~30TB.",
+          "score": 8,
+          "tags": ["back-of-envelope"],
+          "nextStepId": "step-5"
+        },
+        {
+          "id": "c4c",
+          "label": "~6 PB (assuming exponential growth)",
+          "explanation": "6PB assumes much higher growth than stated. Over-engineering the estimate. Stick to given constraints.",
+          "score": 3,
+          "tags": ["back-of-envelope"],
+          "nextStepId": "step-5"
+        }
+      ]
+    },
+    {
+      "id": "step-5",
+      "prompt": "How do you handle high availability and failover for the redirect service?",
+      "choices": [
+        {
+          "id": "c5a",
+          "label": "Active-passive with DNS failover",
+          "explanation": "DNS failover is slow (TTL propagation can take minutes). Not acceptable for a redirect service where latency matters.",
+          "score": 3,
+          "tags": ["high-availability"],
+          "nextStepId": null
+        },
+        {
+          "id": "c5b",
+          "label": "Active-active with geo-DNS + consistent hashing",
+          "explanation": "Correct. Route users to nearest data center via geo-DNS. Consistent hashing distributes keys across cache nodes. If a node fails, only a portion of cache is lost — not a full outage.",
+          "score": 9,
+          "tags": ["high-availability", "caching"],
+          "nextStepId": null
+        },
+        {
+          "id": "c5c",
+          "label": "Single region with multi-AZ deployment",
+          "explanation": "Works for regional outages but doesn't handle entire-region failures. For 10B daily redirects, you need multi-region.",
+          "score": 5,
+          "tags": ["high-availability"],
+          "nextStepId": null
+        }
+      ]
+    }
+  ]
+}
