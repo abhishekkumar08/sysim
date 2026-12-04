@@ -7,7 +7,7 @@
     "sysim": "dist/bin/sysim.js"
   },
   "scripts": {
-    "build": "tsc && cp src/scenarios/*.json dist/scenarios/",
+    "build": "tsc && mkdir -p dist/scenarios && cp src/scenarios/*.json dist/scenarios/",
     "start": "node dist/bin/sysim.js",
     "dev": "ts-node src/bin/sysim.ts",
     "test": "jest",
